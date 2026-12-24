@@ -26,7 +26,7 @@ def _program(name: str) -> str:
 
 def _probe(program: str, source: Path, *options: str) -> dict:
     result = subprocess.run(
-        [program, "-v", "error", *options, "-of", "json", "-i", str(source)],
+        [program, "-v", "error", *options, "-of", "json", "-protocol_whitelist", "file", "-i", str(source)],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -62,7 +62,7 @@ def _previous_keyframe(program: str, source: Path, origin: float, requested: flo
     # Stream packet metadata so hours of high-frame-rate footage fit in bounded memory.
     command = [program, "-v", "error", "-select_streams", "V:0", "-show_packets",
                "-show_entries", "packet=pts_time,dts_time,flags", "-of", "compact=p=0",
-               "-read_intervals", f"%{requested + origin + 2:.6f}", "-i", str(source)]
+               "-read_intervals", f"%{requested + origin + 2:.6f}", "-protocol_whitelist", "file", "-i", str(source)]
     presentation, seek = 0.0, 0.0
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as probe:
         for line in probe.stdout:
@@ -128,7 +128,7 @@ def _verify(
     video_start = _number(videos[0].get("start_time"), 0.0)
     audio_start = _number(audios[0].get("start_time"), 0.0)
     if abs(video_start - audio_start) > 0.25:
-        raise ExportError("The exported audio and video start too far apart.")
+        raise ExportError("The exported audio and video start too far apart. Try a precise clip.")
     actual = _number(result.get("format", {}).get("duration"), 0.0)
     rate = videos[0].get("avg_frame_rate", "0/0")
     numerator, _, denominator = rate.partition("/")
@@ -199,7 +199,7 @@ def export(
                        "-progress", "pipe:1", "-nostats"]
             if reencode and actual_start > 0:
                 command += ["-ss", f"{actual_start:.9f}"]
-            command += ["-i", str(source)]
+            command += ["-protocol_whitelist", "file", "-i", str(source)]
             if not reencode and actual_start > 0:
                 command += ["-ss", f"{actual_start:.9f}"]
             command += ["-map", "0:V:0", "-map", "0:a:0",
@@ -214,7 +214,21 @@ def export(
             else:
                 command += ["-c", "copy", "-avoid_negative_ts", "make_zero"]
                 status = "Copying original streams" if requested.whole else "Copying from the preceding keyframe"
-            _render(command + [str(staging)], length, progress, status)
+            # MP4 HE-AAC priming can otherwise become a second skip-samples
+            # delay on the first packet of a trimmed Matroska stream.
+            bridge = (not reencode and actual_start > 0
+                      and audios[0].get("profile", "").startswith("HE-AAC")
+                      and "mp4" in metadata["format"].get("format_name", ""))
+            if bridge:
+                intermediate = Path(directory) / "cut.mp4"
+                _render(command + [str(intermediate)], length,
+                        lambda f, msg: progress(f * .8, msg), status)
+                _render([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-n",
+                         "-progress", "pipe:1", "-i", str(intermediate),
+                         "-map", "0:V:0", "-map", "0:a:0", "-c", "copy", str(staging)],
+                        length, lambda f, msg: progress(.72 + f * .2, msg), "Remuxing clip")
+            else:
+                _render(command + [str(staging)], length, progress, status)
             progress(0.95, "Verifying export")
             _verify(ffmpeg, ffprobe, staging, length, reencode)
             # Publish a complete file and fail atomically if the name appeared during export.

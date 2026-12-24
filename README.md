@@ -28,9 +28,17 @@ After setup, double-click **Start Framecut.command** in Finder. The launcher als
 
 MKV needs a compatible player such as VLC or IINA. Precise mode targets common 8-bit players. Prefer stream copy for HDR or high-bit-depth material. No upscaling, frame interpolation or subtitle rendering. Captions already in the source pixels remain visible. Resolution and fps come from the source listing, so the app cannot detect upscaling by the uploader.
 
+## When YouTube asks for sign-in
+
+Framecut makes anonymous requests. YouTube can require verification even for a public video that plays in a browser. Framecut stops when challenged. Signing in on the website does not authenticate this app. No browser sessions, cookies or access tokens are imported.
+
+Choose **Open file…** to edit a local MP4, MOV, MKV or WebM recording with audio. Framecut uses its first video and audio tracks and keeps the original file intact. This path works offline. A fast HE-AAC clip from MP4 may need extra temporary space for a second stream copy to preserve audio timing.
+
+For your own uploads, sign in directly at [YouTube Studio](https://studio.youtube.com), open **Content**, and select **Download** from the video's menu. [YouTube's guide](https://support.google.com/youtube/answer/56100?hl=en) lists 720p or 360p for Studio and links to Google Takeout for bulk exports. Prefer your original recording for full quality. For another uploader's work, request an authorized file. Premium offline playback does not provide an editable file.
+
 ## Limits and troubleshooting
 
-- The app downloads the full selected streams even for short clips. Allow space for the downloads, merge and final output (roughly three times source size, sometimes more for re-encoding). Fast mode can scan up to the cut point. Progress is approximate and may pause during merging or verification. Close waits for current work to finish.
+- For YouTube URLs the app downloads the full selected streams even for short clips. Allow space for the downloads, merge and final output (roughly three times source size, sometimes more for re-encoding). Fast mode can scan up to the cut point. Progress is approximate and may pause during merging or verification. Close waits for current work to finish.
 - Use a writable local volume with hard-link support such as APFS. Temporary media lives in a hidden `.framecut-*` directory in the chosen folder and is cleaned on ordinary success or failure. A force quit may leave temporary files.
 - Only single recordings with known duration and an audio track are supported. No playlists, ongoing live streams, DRM handling, cookie import or sign-in flow. If YouTube requires authentication or blocks a request, the app reports the error. A video that plays in your browser may still be unavailable here.
 - If a format disappears, reload the video. For extractor changes, try `.venv/bin/python -m pip install -U 'yt-dlp[default]'` and retest. Recreate the environment from the lockfile to return to pinned versions.

@@ -56,6 +56,17 @@ class FramecutDesktopTest(unittest.TestCase):
         self.assertEqual(self.app.quality.get(), "1080p")
         self.assertEqual(self.app.format_picker.current(), 0)
 
+    def test_open_local_file_resets_link(self):
+        with patch("framecut.ui.filedialog.askopenfilename", return_value="sample.mp4"), \
+                patch("framecut.ui.inspect_local", return_value=self.video) as inspect:
+            self.app.local_button.invoke()
+            self.pump_until(lambda: not self.app.busy)
+            inspect.assert_called_once_with(Path("sample.mp4"))
+        self.assertEqual(self.app.url.get(), "")
+        self.assertIs(self.app.video, self.video)
+        self.app.url.set(self.url)
+        self.assertIsNone(self.app.video)
+
     def test_load_then_save_precise_clip(self):
         self.load_video()
         self.app.clip_radio.invoke()

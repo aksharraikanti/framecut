@@ -7,7 +7,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
 
-from .service import inspect_video, parse_time, save_video
+from .service import inspect_local, inspect_video, parse_time, save_video
 
 BACKGROUND = "#F1F3F8"
 WHITE = "#FFFFFF"
@@ -115,6 +115,9 @@ class Framecut:
         self.load_button = ttk.Button(link, text="Load video", command=self.load)
         self.load_button.grid(row=1, column=1, padx=(8, 0))
 
+        self.local_button = ttk.Button(link, text="Open file…", command=self.open_file)
+        self.local_button.grid(row=1, column=2, padx=(8, 0))
+
         info = tk.Frame(source, bg=WHITE)
         info.pack(fill="x", pady=(8, 0))
         self.label(info, variable=self.duration, bold=True).pack(side="right", padx=(7, 0))
@@ -186,7 +189,7 @@ class Framecut:
         loaded = self.video is not None
         clip = self.mode.get() == "clip"
         editable = not self.busy
-        for widget in (self.link_entry, self.folder_entry, self.browse_button):
+        for widget in (self.local_button, self.link_entry, self.folder_entry, self.browse_button):
             widget.configure(state="normal" if editable else "disabled")
         self.load_button.configure(state="normal" if editable and self.url.get().strip() else "disabled")
         self.format_picker.configure(state="readonly" if editable and loaded else "disabled")
@@ -280,6 +283,16 @@ class Framecut:
                 self.events.put((stage, result))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def open_file(self):
+        if self.busy:
+            return
+        path = filedialog.askopenfilename(parent=self.root, title="Open MP4, MOV, MKV or WebM")
+        if path:
+            self.clear_video()
+            self.url.set("")
+            self.set_status("Reading local video…")
+            self.run("loaded", lambda: ("", inspect_local(Path(path))))
 
     def load(self):
         link = self.url.get().strip()

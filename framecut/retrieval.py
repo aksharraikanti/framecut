@@ -1,3 +1,4 @@
+import logging
 import re
 from urllib.parse import urlsplit, parse_qs
 from pathlib import Path
@@ -27,13 +28,26 @@ def normalize_url(url):
 
 
 def extract(url, options=None):
-    config = dict(noplaylist=True, quiet=True, cachedir=False, socket_timeout=25,
+    logger = logging.Logger("framecut.transfer")
+    logger.addHandler(logging.NullHandler())
+    config = dict(logger=logger, noplaylist=True, quiet=True, cachedir=False, socket_timeout=25,
                   js_runtimes={"node": {}}, abort_on_unavailable_fragment=True,
                   retries=3, fragment_retries=3, **(options or {}))
     try:
         with YoutubeDL(config) as client:
             return client.extract_info(url, download=options is not None)
     except DownloadError as exc:
+        detail = str(exc).casefold()
+        sign_in_required = re.search(
+            r"\b(?:(?:please|must|need to) (?:sign|log) in|"
+            r"(?:sign|log)[ -]?in (?:is required|to confirm))\b",
+            detail,
+        )
+        if sign_in_required or "captcha challenge before playback" in detail:
+            raise RuntimeError(
+                "YouTube requires sign-in or verification for this request. Framecut stopped.\n"
+                "Browser sign-in does not carry over to Framecut. Use Open file with an authorized copy, such as your own YouTube Studio download."
+            ) from exc
         raise RuntimeError(f"{exc}\nCheck your connection and public access. Refresh formats or update yt-dlp.") from exc
 
 
