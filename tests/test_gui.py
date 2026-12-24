@@ -90,6 +90,44 @@ class FramecutDesktopTest(unittest.TestCase):
                 self.app.url.set("")
                 self.assertFalse(Path(video.cache.name).exists())
 
+    def test_authorization_is_separate_from_launch(self):
+        with patch("framecut.ui.FirefoxSession") as factory, \
+                patch("framecut.ui.messagebox.askokcancel", return_value=True), \
+                patch("framecut.ui.messagebox.askyesno", return_value=True) as authorize:
+            profile = factory.return_value
+            self.app.account.invoke()
+            profile.launch.assert_called_once()
+            self.assertIsNone(self.app.session)
+            profile.options.assert_not_called()
+            profile.running = True
+            self.app.account.invoke()
+            authorize.assert_not_called()
+            profile.running = False
+            self.app.account.invoke()
+            authorize.assert_called_once()
+            self.assertIs(self.app.session, profile)
+            with patch("framecut.ui.inspect_video", return_value=self.video) as inspect:
+                self.app.load()
+                self.pump_until(lambda: not self.app.busy)
+                inspect.assert_called_once_with(self.url, session=profile)
+            self.app.account.invoke()
+            profile.close.assert_called_once()
+            self.assertIsNone(self.app.session)
+            self.assertIsNone(self.app.video)
+
+    def test_decline_removes_profile_without_using_it(self):
+        with patch("framecut.ui.FirefoxSession") as factory, \
+                patch("framecut.ui.messagebox.askokcancel", return_value=True), \
+                patch("framecut.ui.messagebox.askyesno", return_value=False):
+            profile = factory.return_value
+            profile.running = False
+            self.app.account.invoke()
+            self.app.account.invoke()
+            profile.close.assert_called_once()
+            profile.options.assert_not_called()
+            self.assertIsNone(self.app.session)
+            self.assertIsNone(self.app.profile)
+
     def test_open_local_file_resets_link(self):
         with patch("framecut.ui.filedialog.askopenfilename", return_value="sample.mp4"), \
                 patch("framecut.ui.inspect_local", return_value=self.video) as inspect:

@@ -52,16 +52,16 @@ def parse_time(raw):
     return seconds
 
 
-def inspect_video(url):
+def inspect_video(url, session=None):
     url = normalize_url(url)
-    info = extract(url)
+    info = extract(url, session=session)
     duration = float(info.get("duration") or 0)
     if info.get("is_live") or not math.isfinite(duration) or duration <= 0:
         raise ValueError("Select a recorded video with a known duration.")
     return Video(url, info.get("title") or "Video", duration, select_formats(info))
 
 
-def save_video(video, choice, folder, start, end, precise, progress):
+def save_video(video, choice, folder, start, end, precise, progress, session=None):
     span = clip_range(start, end, video.duration)
     if choice not in video.formats or not folder.is_dir():
         raise ValueError("Refresh formats and choose an existing output folder.")
@@ -78,7 +78,8 @@ def save_video(video, choice, folder, start, end, precise, progress):
     with TemporaryDirectory(dir=folder, prefix=".framecut-") as temp:
         progress(0, "Refreshing stream links…")
         source = retrieve(normalize_url(video.url), choice.selector, Path(temp),
-                          lambda f, msg: progress(.75 * f, msg))
+                          lambda f, msg: progress(.75 * f, msg),
+                          **({'session': session} if session is not None else {}))
         progress(.75, "Preparing export…")
         export(source, target, start, end, video.duration, precise,
                lambda f, msg: progress(.75 + .25 * f, msg))

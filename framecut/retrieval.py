@@ -25,7 +25,7 @@ def normalize_url(url):
     return "https://www.youtube.com/watch?v=" + key
 
 
-def extract(url, options=None):
+def extract(url, options=None, session=None):
     try:
         from yt_dlp import YoutubeDL
         from yt_dlp.utils import DownloadError
@@ -37,10 +37,25 @@ def extract(url, options=None):
                   js_runtimes={"node": {}}, abort_on_unavailable_fragment=True,
                   retries=3, fragment_retries=3, **(options or {}))
     try:
+        if session is not None:
+            url = normalize_url(url)
+            config.update(session.options())
+            config.update(extractor_retries=0, retries=0, fragment_retries=0)
         with YoutubeDL(config) as client:
+            if session is not None and not client.cookiejar:
+                raise ValueError("Empty isolated session")
             return client.extract_info(url, download=options is not None)
     except DownloadError as exc:
-        raise RuntimeError(_explain_download_error(str(exc), options is not None)) from None
+        message = _explain_download_error(str(exc), options is not None)
+        if session is not None:
+            message = message.replace("Browser sign-in does not carry over to Framecut.",
+                                      "The isolated session did not satisfy this request.")
+        raise RuntimeError(message) from None
+    except Exception:
+        if session is None:
+            raise
+        raise RuntimeError("The isolated session could not complete this request. "
+                           "Disconnect and check access in Firefox. No anonymous retry was made.") from None
 
 
 def _explain_download_error(error, downloading):
@@ -83,7 +98,7 @@ def _explain_download_error(error, downloading):
     return f"Framecut could not {operation}. Check that the link opens on YouTube, then refresh formats."
 
 
-def retrieve(url, selector, directory, progress):
+def retrieve(url, selector, directory, progress, session=None):
     seen = {}
     count = selector.count("+") + 1
 
@@ -95,7 +110,8 @@ def retrieve(url, selector, directory, progress):
         progress(min(sum(seen.values()) / count, 1), f"Downloading stream {key} · {done / 1048576:.1f} MiB")
 
     extract(url, dict(format=selector, outtmpl="source.%(ext)s", paths={"home": str(directory)},
-                      merge_output_format="mkv", progress_hooks=[hook], noprogress=True))
+                      merge_output_format="mkv", progress_hooks=[hook], noprogress=True),
+            **({"session": session} if session is not None else {}))
     files = list(Path(directory).glob("source.*"))
     if len(files) != 1 or files[0].suffix in (".part", ".ytdl") or not files[0].stat().st_size:
         raise RuntimeError("Download or merge incomplete. Refresh formats and retry.")

@@ -5,7 +5,8 @@ import subprocess
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
+from .session import FirefoxSession
 
 from urllib.parse import urlsplit
 
@@ -45,6 +46,9 @@ class Framecut:
         self.output = None
         self.busy = False
         self.close_pending = False
+        self.profile = None
+        self.session = None
+        self.removing_profile = False
 
         self.url = tk.StringVar()
         self.quality = tk.StringVar()
@@ -64,6 +68,8 @@ class Framecut:
         self.refresh_controls()
         self.link_entry.focus_set()
         self.root.protocol("WM_DELETE_WINDOW", self.request_close)
+        if self.root.tk.call("tk", "windowingsystem") == "aqua":
+            self.root.createcommand("tk::mac::Quit", self.request_close)
         self.root.after(60, self.poll)
 
     def setup_styles(self):
@@ -104,6 +110,8 @@ class Framecut:
         hero.pack(fill="x")
         self.health = ttk.Button(hero, text="Diagnostics", command=self.diagnose)
         self.health.pack(side="right", padx=(8, 0))
+        self.account = ttk.Button(hero, text="YouTube sign-in", command=self.manage_session)
+        self.account.pack(side="right")
         self.label(hero, "Framecut", color=WHITE, size=29, bold=True, bg=INK).pack(fill="x")
         self.label(hero, "Save a video or cut it to the moments you need.", color="#D8E1F7", bg=INK).pack(fill="x")
 
@@ -195,7 +203,7 @@ class Framecut:
         loaded = self.video is not None
         clip = self.mode.get() == "clip"
         editable = not self.busy
-        for widget in (self.health, self.local_button, self.link_entry, self.folder_entry, self.browse_button):
+        for widget in (self.account, self.health, self.local_button, self.link_entry, self.folder_entry, self.browse_button):
             widget.configure(state="normal" if editable else "disabled")
         self.load_button.configure(state="normal" if editable and self.url.get().strip() else "disabled")
         self.format_picker.configure(state="readonly" if editable and loaded else "disabled")
@@ -242,11 +250,78 @@ class Framecut:
         self.status.set(text)
         self.status_label.configure(fg="#A42737" if error else MUTED)
 
+    def disconnect(self):
+        if self.profile is None:
+            return True
+        self.session = None
+        self.removing_profile = True
+        self.account.configure(text="Remove profile")
+        try:
+            self.profile.close()
+        except (OSError, RuntimeError):
+            self.show_error("Quit the isolated Firefox instance first, then retry removing the profile.")
+            return False
+        self.profile = None
+        self.removing_profile = False
+        self.account.configure(text="YouTube sign-in")
+        self.clear_video()
+        self.refresh_controls()
+        self.set_status("Temporary Firefox profile removed. YouTube requests are anonymous.")
+        return True
+
+    def manage_session(self):
+        if self.busy:
+            return
+        if self.session or self.removing_profile:
+            self.disconnect()
+            return
+        if self.profile is None:
+            if not messagebox.askokcancel("Open isolated Firefox?",
+                    "Sign in to YouTube manually in a new temporary profile. Use it only for YouTube. "
+                    "Do not import data or enable sync. Quit this Firefox instance with Command-Q, "
+                    "then choose Authorize in Framecut. No cookies are used until you agree.",
+                    parent=self.root):
+                return
+            profile = FirefoxSession()
+            try:
+                profile.launch()
+            except (RuntimeError, OSError):
+                self.show_error("Unable to open a separate Firefox. Check /Applications/Firefox.app.")
+                return
+            self.profile = profile
+            self.account.configure(text="Authorize…")
+            self.set_status("Sign in, quit the isolated Firefox with Command-Q, then choose Authorize.")
+            return
+        if self.profile.running:
+            self.show_error("Quit the isolated Firefox instance with Command-Q before authorizing.")
+            return
+        if not messagebox.askyesno("Authorize YouTube access?",
+                "Allow yt-dlp to read cookies from this entire temporary Firefox profile for "
+                "YouTube loads and saves until you disconnect or quit? Account use can lead to "
+                "restrictions or suspension. No other profile will be selected. "
+                "Choose No to discard this profile.", default="no", parent=self.root):
+            self.disconnect()
+            return
+        try:
+            self.profile.options()
+        except (RuntimeError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, RuntimeError) else (
+                "Firefox did not leave a session database." if isinstance(exc, FileNotFoundError)
+                else "Firefox profile could not be validated.")
+            if self.disconnect():
+                self.show_error(reason + " No cookies were imported.")
+            return
+        self.session = self.profile
+        self.account.configure(text="Disconnect YouTube")
+        self.clear_video()
+        self.refresh_controls()
+        self.set_status("Isolated profile authorized. Load a YouTube link to check access.")
+
     def request_close(self):
         if self.busy:
             self.close_pending = True
             self.set_status("Closing when the current operation finishes…")
-        else:
+        elif self.disconnect():
             self.clear_video()
             self.root.destroy()
 
@@ -331,7 +406,8 @@ class Framecut:
             self.show_error("Check the URL and try again.")
             return
         if host in ("youtu.be", "youtube.com") or host.endswith(".youtube.com"):
-            self.run("loaded", lambda: (link, inspect_video(link)))
+            auth = {"session": self.session} if self.session else {}
+            self.run("loaded", lambda: (link, inspect_video(link, **auth)))
         else:
             self.run("sources", lambda: (link, resolve(link)))
 
@@ -394,7 +470,8 @@ class Framecut:
             self.events.put(("progress", (fraction, message)))
 
         self.set_status("Preparing to save…")
-        self.run("saved", lambda: save_video(video, option, folder, start, end, precise, progress))
+        auth = {"session": self.session} if self.session and video.url else {}
+        self.run("saved", lambda: save_video(video, option, folder, start, end, precise, progress, **auth))
 
     def reveal(self):
         if self.output is None:
@@ -421,9 +498,12 @@ class Framecut:
             if self.close_pending:
                 if event == "loaded":
                     self.video = value[1]
-                self.clear_video()
-                self.root.destroy()
-                return
+                self.close_pending = False
+                self.request_close()
+                if self.profile is None:
+                    return
+                self.refresh_controls()
+                continue
             if event == "loaded":
                 self.loaded_url, self.video = value
                 duration = format_time(self.video.duration)

@@ -37,9 +37,18 @@ After setup, double-click **Start Framecut.command** in Finder. The launcher als
 
 MKV needs a compatible player such as VLC or IINA. Precise mode targets common 8-bit players. Prefer stream copy for HDR or high-bit-depth material. No upscaling, frame interpolation or subtitle rendering. Captions already in the source pixels remain visible. Resolution and fps come from the source listing, so the app cannot detect upscaling by the uploader.
 
-## When YouTube asks for sign-in
+## Optional YouTube sign-in on macOS
 
-Framecut makes anonymous requests. YouTube can require verification even for a public video that plays in a browser. Framecut stops when challenged. Signing in on the website does not authenticate this app. No browser sessions, cookies or access tokens are imported.
+**Experimental.** Live testing stopped during Firefox profile validation, before cookie import. Authenticated YouTube downloads and clips remain unverified.
+
+Anonymous mode is the default. Only use account access for material you are authorized to download. [yt-dlp warns about account restrictions or suspension](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies). Access may expire or fail even when playback works. Framecut stops on verification errors.
+
+1. Choose **YouTube sign-in** with Firefox installed at `/Applications/Firefox.app`. Framecut launches a new Firefox process with a private temporary profile. Leave your usual browser untouched.
+2. Sign in manually on YouTube in that instance. Do not import browsing data, enable sync, save passwords or visit unrelated sites. Quit the isolated instance with **Command-Q**.
+3. Choose **Authorize…**. Yes permits yt-dlp to read the temporary profile's default-container cookies for YouTube loads and saves until disconnect. No discards the profile. Authorization is not a check that the account is signed in.
+4. Load the YouTube URL and select a format. **Disconnect YouTube** returns to anonymous mode and removes the dedicated profile. This does not revoke sessions at Google.
+
+The profile is private to your macOS user, outside the project. It contains sensitive session data on disk. The downloader can read all default-container cookies in this temporary profile and may make temporary database copies while importing them. Framecut has no cookie export or existing-profile selector. Local files, direct links and catalog providers never receive the session. Quit normally for cleanup. A force quit or crash can leave temporary data under `/private/tmp/framecut-*`. Do not share these directories.
 
 Choose **Open file…** to edit a local MP4, MOV, MKV or WebM recording with audio. Framecut uses its first video and audio tracks and keeps the original file intact. This path works offline. A fast HE-AAC clip from MP4 may need extra temporary space for a second stream copy to preserve audio timing.
 
@@ -53,7 +62,7 @@ For your own uploads, sign in directly at [YouTube Studio](https://studio.youtub
 
 - For YouTube URLs the app downloads the full selected streams even for short clips. Allow space for the downloads, merge and final output (roughly three times source size, sometimes more for re-encoding). Fast mode can scan up to the cut point. Progress is approximate and may pause during merging or verification. Close waits for current work to finish.
 - Use a writable local volume with hard-link support such as APFS. YouTube downloads and export staging live in a hidden `.framecut-*` directory in the chosen folder and is cleaned on ordinary success or failure. A force quit may leave temporary files.
-- Only single recordings with known duration and an audio track are supported. No playlists, ongoing live streams, DRM handling, cookie import or sign-in flow. If YouTube requires authentication or blocks a request, the app reports the error. A video that plays in your browser may still be unavailable here.
+- Only single recordings with known duration and an audio track are supported. No playlists, ongoing live streams, DRM handling or automatic sign-in. If YouTube requires authentication or blocks a request, the app reports the error. A video that plays in your browser may still be unavailable here.
 - If a format disappears, reload the video. For extractor changes, try `.venv/bin/python -m pip install -U 'yt-dlp[default]'` and retest. Recreate the environment from the lockfile to return to pinned versions.
 - For YouTube, yt-dlp contacts YouTube and its media servers. Catalog requests go to the selected provider. Direct downloads contact the file host and any public HTTPS redirect destinations. Processing stays on your Mac. Framecut stores no URL history. Avoid sharing raw error details, which can contain paths or URLs. Keep exports outside the project.
 - Verification checks stream types, start alignment, approximate duration and a short decode before publishing a file. It cannot guarantee every frame or perceptual synchronization throughout a recording.
