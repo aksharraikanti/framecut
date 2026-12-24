@@ -2,8 +2,6 @@ import logging
 import re
 from urllib.parse import urlsplit, parse_qs
 from pathlib import Path
-from yt_dlp import YoutubeDL
-from yt_dlp.utils import DownloadError
 
 
 def normalize_url(url):
@@ -28,6 +26,11 @@ def normalize_url(url):
 
 
 def extract(url, options=None):
+    try:
+        from yt_dlp import YoutubeDL
+        from yt_dlp.utils import DownloadError
+    except ImportError:
+        raise RuntimeError("YouTube support is missing. Open Diagnostics to check yt-dlp.") from None
     logger = logging.Logger("framecut.transfer")
     logger.addHandler(logging.NullHandler())
     config = dict(logger=logger, noplaylist=True, quiet=True, cachedir=False, socket_timeout=25,
@@ -37,18 +40,47 @@ def extract(url, options=None):
         with YoutubeDL(config) as client:
             return client.extract_info(url, download=options is not None)
     except DownloadError as exc:
-        detail = str(exc).casefold()
-        sign_in_required = re.search(
-            r"\b(?:(?:please|must|need to) (?:sign|log) in|"
-            r"(?:sign|log)[ -]?in (?:is required|to confirm))\b",
-            detail,
+        raise RuntimeError(_explain_download_error(str(exc), options is not None)) from None
+
+
+def _explain_download_error(error, downloading):
+    # URLs can contain signed credentials and words that resemble error messages.
+    # Use the remaining text only for classification and return fixed messages.
+    detail = re.sub(r"(?:https?://|www\.)\S+", "", error.casefold())
+    local_copy = "Use Open file with an authorized copy, such as your own YouTube Studio download."
+    if re.search(r"\b(?:drm|digital rights management)\b", detail):
+        return "YouTube reports that this video is DRM-protected. Framecut stopped.\n" + local_copy
+    if re.search(r"\b(?:this video is private|private video|members.only|channel.s members)\b", detail):
+        return "This YouTube video is private or restricted to members.\n" + local_copy
+    if re.search(r"\b(?:sign|log)[ -]?in(?: is required| to confirm| to verify)\b|"
+                 r"\b(?:please|must|need to) (?:sign|log) in\b|\bcaptcha\b", detail):
+        return (
+            "YouTube requires sign-in or verification for this request. Framecut stopped.\n"
+            "Browser sign-in does not carry over to Framecut. " + local_copy
         )
-        if sign_in_required or "captcha challenge before playback" in detail:
-            raise RuntimeError(
-                "YouTube requires sign-in or verification for this request. Framecut stopped.\n"
-                "Browser sign-in does not carry over to Framecut. Use Open file with an authorized copy, such as your own YouTube Studio download."
-            ) from exc
-        raise RuntimeError(f"{exc}\nCheck your connection and public access. Refresh formats or update yt-dlp.") from exc
+    if re.search(r"\b(?:not (?:available|made .* available) in your country|"
+                 r"not available (?:from|in) your location|geo.?restrict(?:ed|ion)|"
+                 r"blocked in your country)\b", detail):
+        return "YouTube reports that this video is unavailable in your location.\n" + local_copy
+    if detail.strip() == "unavailable":
+        return "Unavailable on YouTube. Check the link or open an authorized local copy."
+    if re.search(r"\b(?:video (?:is )?unavailable|video (?:has been|was) (?:removed|deleted)|"
+                 r"this video is no longer available|video does not exist)\b", detail):
+        return "YouTube reports that this video is unavailable or was removed. Check the link.\n" + local_copy
+    if re.search(r"\b(?:429|too many requests|rate[- ]limit(?:ed|ing)?)\b", detail):
+        return "YouTube is limiting requests. Wait a while before refreshing formats or trying again."
+    if re.search(r"\b(?:requested format is not available|no (?:video |downloadable )?formats? (?:found|available)|"
+                 r"only images are available)\b", detail):
+        return "YouTube did not offer the requested media format. Refresh formats and select an available option."
+    if re.search(r"\b(?:timed? out|timeout|connection (?:reset|refused|aborted)|"
+                 r"network (?:error|is unreachable)|unable to resolve|name resolution|"
+                 r"name or service not known|temporary failure in name resolution|"
+                 r"http error 5\d\d|certificate verify failed)\b", detail):
+        return "Framecut could not connect to YouTube or its media server. Check your connection and try again."
+    if re.search(r"\bhttp error 403\b", detail):
+        return "The server refused the YouTube request (HTTP 403). Refresh formats and try again."
+    operation = "download this video" if downloading else "load formats for this video"
+    return f"Framecut could not {operation}. Check that the link opens on YouTube, then refresh formats."
 
 
 def retrieve(url, selector, directory, progress):

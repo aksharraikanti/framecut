@@ -18,6 +18,7 @@ class Video:
     duration: float
     formats: list[Format]
     local_path: Path | None = None
+    cache: TemporaryDirectory | None = None
 
 
 def inspect_local(path: Path):

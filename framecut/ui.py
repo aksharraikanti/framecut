@@ -7,6 +7,10 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
 
+from urllib.parse import urlsplit
+
+from .diagnostics import diagnostics, check_latest
+from .providers import resolve, stage
 from .service import inspect_local, inspect_video, parse_time, save_video
 
 BACKGROUND = "#F1F3F8"
@@ -98,6 +102,8 @@ class Framecut:
     def build(self):
         hero = tk.Frame(self.root, bg=INK, padx=29, pady=16)
         hero.pack(fill="x")
+        self.health = ttk.Button(hero, text="Diagnostics", command=self.diagnose)
+        self.health.pack(side="right", padx=(8, 0))
         self.label(hero, "Framecut", color=WHITE, size=29, bold=True, bg=INK).pack(fill="x")
         self.label(hero, "Save a video or cut it to the moments you need.", color="#D8E1F7", bg=INK).pack(fill="x")
 
@@ -108,7 +114,7 @@ class Framecut:
         link = tk.Frame(source, bg=WHITE)
         link.pack(fill="x")
         link.columnconfigure(0, weight=1)
-        self.label(link, "Video URL", bold=True).grid(row=0, column=0, sticky="w", pady=(0, 3))
+        self.label(link, "YouTube, NASA, Commons or HTTPS media URL", bold=True).grid(row=0, column=0, sticky="w", pady=(0, 3))
         self.link_entry = ttk.Entry(link, textvariable=self.url)
         self.link_entry.grid(row=1, column=0, sticky="ew")
         self.link_entry.bind("<Return>", lambda event: self.load())
@@ -189,7 +195,7 @@ class Framecut:
         loaded = self.video is not None
         clip = self.mode.get() == "clip"
         editable = not self.busy
-        for widget in (self.local_button, self.link_entry, self.folder_entry, self.browse_button):
+        for widget in (self.health, self.local_button, self.link_entry, self.folder_entry, self.browse_button):
             widget.configure(state="normal" if editable else "disabled")
         self.load_button.configure(state="normal" if editable and self.url.get().strip() else "disabled")
         self.format_picker.configure(state="readonly" if editable and loaded else "disabled")
@@ -220,6 +226,8 @@ class Framecut:
         self.refresh_controls()
 
     def clear_video(self):
+        if self.video is not None and self.video.cache:
+            self.video.cache.cleanup()
         self.video = None
         self.loaded_url = None
         self.quality.set("Load a video to choose quality")
@@ -239,6 +247,7 @@ class Framecut:
             self.close_pending = True
             self.set_status("Closing when the current operation finishes…")
         else:
+            self.clear_video()
             self.root.destroy()
 
     def show_error(self, message):
@@ -246,8 +255,15 @@ class Framecut:
             self.set_status(message, error=True)
             return
         self.set_status("The operation failed. See the error details.", error=True)
+        self.details(message, "Framecut Error Details")
+
+    def diagnose(self):
+        self.set_status("Checking local tools…")
+        self.run("diagnostics", diagnostics)
+
+    def details(self, message, title, updates=False):
         dialog = tk.Toplevel(self.root)
-        dialog.title("Framecut Error Details")
+        dialog.title(title)
         dialog.geometry("550x295")
         dialog.minsize(370, 190)
         dialog.transient(self.root)
@@ -263,6 +279,13 @@ class Framecut:
         scrollbar.grid(row=0, column=1, sticky="ns")
         close_button = ttk.Button(dialog, text="Close", command=dialog.destroy)
         close_button.grid(row=1, column=0, columnspan=2, sticky="e", pady=(10, 0))
+        if updates:
+            def latest():
+                dialog.destroy()
+                self.set_status("Checking the latest yt-dlp release on PyPI…")
+                self.run("latest", check_latest)
+            ttk.Button(dialog, text="Check yt-dlp on PyPI", command=latest).grid(
+                row=1, column=0, sticky="w", pady=(10, 0))
         dialog.bind("<Escape>", lambda event: dialog.destroy())
         dialog.grab_set()
         close_button.focus_set()
@@ -270,8 +293,9 @@ class Framecut:
     def run(self, stage, operation):
         self.busy = True
         self.progress.set(0)
-        self.output = None
-        self.reveal_button.grid_remove()
+        if stage not in ("diagnostics", "latest"):
+            self.output = None
+            self.reveal_button.grid_remove()
         self.refresh_controls()
 
         def worker():
@@ -300,7 +324,42 @@ class Framecut:
             return
         self.clear_video()
         self.set_status("Reading the video and available qualities…")
-        self.run("loaded", lambda: (link, inspect_video(link)))
+        try:
+            host = urlsplit(link).hostname or ""
+        except ValueError:
+            self.refresh_controls()
+            self.show_error("Check the URL and try again.")
+            return
+        if host in ("youtu.be", "youtube.com") or host.endswith(".youtube.com"):
+            self.run("loaded", lambda: (link, inspect_video(link)))
+        else:
+            self.run("sources", lambda: (link, resolve(link)))
+
+    def choose_source(self, link, choices):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Choose a source file")
+        dialog.transient(self.root)
+        dialog.configure(bg=WHITE, padx=18, pady=16)
+        self.label(dialog, choices[0].title[:52], bold=True).pack(anchor="w")
+        picker = ttk.Combobox(dialog, state="readonly", width=42,
+                              values=[item.version for item in choices])
+        picker.current(0)
+        picker.pack(fill="x", pady=10)
+        self.label(dialog, "Downloads the full file to temporary storage.\n"
+                   "You can make multiple clips until you change the link or close.",
+                   size=12, color=MUTED).pack(anchor="w")
+        def start():
+            source = choices[picker.current()]
+            dialog.destroy()
+            self.set_status("Downloading source…")
+            def progress(fraction, message):
+                self.events.put(("progress", (fraction, message)))
+            self.run("loaded", lambda: (link, stage(source, progress)))
+        ttk.Button(dialog, text="Download and inspect", command=start).pack(side="right", pady=(12, 0))
+        ttk.Button(dialog, text="Cancel", command=dialog.destroy).pack(side="left", pady=(12, 0))
+        dialog.bind("<Escape>", lambda event: dialog.destroy())
+        dialog.grab_set()
+        self.set_status("Choose a source file to continue.")
 
     def save(self):
         if self.busy or self.video is None:
@@ -360,6 +419,9 @@ class Framecut:
 
             self.busy = False
             if self.close_pending:
+                if event == "loaded":
+                    self.video = value[1]
+                self.clear_video()
                 self.root.destroy()
                 return
             if event == "loaded":
@@ -371,6 +433,11 @@ class Framecut:
                 self.format_picker.configure(values=[option.label for option in self.video.formats])
                 self.format_picker.current(0)
                 self.set_status("Choose a quality, then save the full video or set a clip range.")
+            elif event == "sources":
+                self.choose_source(*value)
+            elif event in ("diagnostics", "latest"):
+                self.set_status("Check complete.")
+                self.details(value, "Framecut Diagnostics", event == "diagnostics")
             elif event == "saved":
                 self.output = value
                 self.progress.set(1)

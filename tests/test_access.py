@@ -34,6 +34,29 @@ class YouTubeAccessTests(unittest.TestCase):
         extract.assert_called_once_with(YOUTUBE_URL, download=False)
         self.assert_friendly_access_error(caught.exception)
 
+    def test_inspect_classifies_errors_without_exposing_raw_details(self):
+        cases = (
+            ("This video is private. Sign in if you have access.", "private"),
+            ("The uploader has not made this video available in your country.", "unavailable in your location"),
+            ("Video unavailable. This video has been removed by the uploader.", "unavailable or was removed"),
+            ("HTTP Error 429: Too Many Requests", "limiting requests"),
+            ("Unable to download webpage: The read operation timed out", "could not connect"),
+            ("Requested format is not available. Use --list-formats", "requested media format"),
+            ("This video is DRM protected", "DRM-protected"),
+            ("HTTP Error 403: Forbidden", "HTTP 403"),
+            ("Unexpected extractor error", "could not load formats"),
+        )
+        sensitive_url = "https://example.invalid/video?token=secret&hint=drm"
+        for detail, expected in cases:
+            with self.subTest(detail=detail):
+                error = DownloadError(f"ERROR: [youtube] AbCdEfG_123: {detail} {sensitive_url}")
+                with patch.object(YoutubeDL, "extract_info", side_effect=error):
+                    with self.assertRaisesRegex(RuntimeError, expected) as caught:
+                        inspect_video(YOUTUBE_URL)
+                for raw_detail in ("https://", "secret", "AbCdEfG_123", "ERROR:"):
+                    self.assertNotIn(raw_detail, str(caught.exception))
+                self.assertTrue(caught.exception.__suppress_context__)
+
     def test_save_explains_youtube_sign_in_requirement_and_removes_staged_file(self):
         choice = Format("18", "360p")
         video = Video(YOUTUBE_URL, "Test video", 4, [choice])

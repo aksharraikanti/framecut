@@ -56,6 +56,40 @@ class FramecutDesktopTest(unittest.TestCase):
         self.assertEqual(self.app.quality.get(), "1080p")
         self.assertEqual(self.app.format_picker.current(), 0)
 
+    def test_diagnostics_only_contacts_pypi_on_request(self):
+        with patch("framecut.ui.diagnostics", return_value="Local tools ready"), \
+                patch("framecut.ui.check_latest", return_value="Up to date") as latest:
+            self.app.health.invoke()
+            self.pump_until(lambda: not self.app.busy)
+            latest.assert_not_called()
+            dialog = next(w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel))
+            button = next(w for w in dialog.winfo_children()
+                          if w.winfo_class() == "TButton" and "PyPI" in w.cget("text"))
+            button.invoke()
+            self.pump_until(lambda: not self.app.busy)
+            latest.assert_called_once()
+
+    def test_direct_download_requires_selection_and_cleans_cache(self):
+        from framecut.providers import Source
+        link = "https://media.example.org/test.mp4"
+        self.app.url.set(link)
+        with tempfile.TemporaryDirectory() as cache:
+            video = Video("", "Test recording", 10, [Format("local", "Original")],
+                          Path(cache) / "source.mp4", tempfile.TemporaryDirectory(dir=cache))
+            with patch("framecut.ui.stage", return_value=video) as transfer:
+                self.app.load()
+                self.pump_until(lambda: not self.app.busy)
+                transfer.assert_not_called()
+                dialog = next(w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel))
+                button = next(w for w in dialog.winfo_children()
+                              if w.winfo_class() == "TButton" and "Download" in w.cget("text"))
+                button.invoke()
+                self.pump_until(lambda: not self.app.busy)
+                self.assertEqual(transfer.call_args.args[0], Source("test", "Direct file", link))
+                self.assertIs(self.app.video, video)
+                self.app.url.set("")
+                self.assertFalse(Path(video.cache.name).exists())
+
     def test_open_local_file_resets_link(self):
         with patch("framecut.ui.filedialog.askopenfilename", return_value="sample.mp4"), \
                 patch("framecut.ui.inspect_local", return_value=self.video) as inspect:
