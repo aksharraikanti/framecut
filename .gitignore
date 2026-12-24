@@ -1,0 +1,9 @@
+*
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/*.command
+!/framecut/
+!/framecut/*.py
+!/tests/
+!/tests/*.py

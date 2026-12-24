@@ -1,0 +1,49 @@
+# Framecut
+
+A free local macOS app for saving a public YouTube video or a selected time range. Use it for your own recordings or material you have permission to download. No account, hosting service or API key is required by the app.
+
+## Run on macOS
+
+Use a desktop session with Python 3.12 including Tk, Node.js 22.18 or newer, and FFmpeg with ffprobe, libx264 and AAC. With Homebrew installed, run the following in the project folder. Skip the first command if the tools are already installed.
+
+```sh
+brew install python@3.12 python-tk@3.12 ffmpeg node
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+./"Start Framecut.command"
+```
+
+After setup, double-click **Start Framecut.command** in Finder. The launcher also checks for Node via nvm. To run directly from an interactive Terminal with dependencies on PATH, use `.venv/bin/python -m framecut`. Recreate the virtual environment if you move the folder.
+
+1. Paste a watch, share, Shorts, live recording or embed URL and choose **Load video**.
+2. Pick a format. The first choice favors reported height, then frame rate, width and bitrate. The list shows the source codecs and format IDs. A plus between IDs indicates separate video and audio transfers. Audio selection favors the extractor's preferred language and then bitrate.
+3. Choose **Full video** or **Clip**. Enter absolute times such as `93.5`, `01:33.5` or `1:02:03.250`. End must follow start and fit within the reported duration.
+4. Choose an existing folder and save. **Show in Finder** appears after verification. Existing files are preserved.
+
+| Mode | Output | Tradeoff |
+| --- | --- | --- |
+| Full video | MKV | Copies both streams without re-encoding. |
+| Fast clip | MKV | Copies compressed packets from a preceding keyframe. Extra lead-in and slight end padding are possible. |
+| Precise clip | MP4 | Decodes and re-encodes the clip as H.264 and AAC. Cuts are limited by frame and audio timing. Slower, with some quality loss. |
+
+MKV needs a compatible player such as VLC or IINA. Precise mode targets common 8-bit players. Prefer stream copy for HDR or high-bit-depth material. No upscaling, frame interpolation or subtitle rendering. Captions already in the source pixels remain visible. Resolution and fps come from the source listing, so the app cannot detect upscaling by the uploader.
+
+## Limits and troubleshooting
+
+- The app downloads the full selected streams even for short clips. Allow space for the downloads, merge and final output (roughly three times source size, sometimes more for re-encoding). Fast mode can scan up to the cut point. Progress is approximate and may pause during merging or verification. Close waits for current work to finish.
+- Use a writable local volume with hard-link support such as APFS. Temporary media lives in a hidden `.framecut-*` directory in the chosen folder and is cleaned on ordinary success or failure. A force quit may leave temporary files.
+- Only single recordings with known duration and an audio track are supported. No playlists, ongoing live streams, DRM handling, cookie import or sign-in flow. If YouTube requires authentication or blocks a request, the app reports the error. A video that plays in your browser may still be unavailable here.
+- If a format disappears, reload the video. For extractor changes, try `.venv/bin/python -m pip install -U 'yt-dlp[default]'` and retest. Recreate the environment from the lockfile to return to pinned versions.
+- The app sends the canonical video URL to yt-dlp, which contacts YouTube and its media servers. It stores no URL history. Avoid sharing raw error details, which can contain paths or URLs. Keep exports outside the project.
+- Verification checks stream types, start alignment, approximate duration and a short decode before publishing a file. It cannot guarantee every frame or perceptual synchronization throughout a recording.
+
+## Development
+
+`ui.py` runs the Tk interface and queues background work. `service.py` coordinates jobs. `retrieval.py` validates links and uses yt-dlp, `formats.py` ranks streams, `clipping.py` validates ranges and `export.py` handles FFmpeg processing and verification.
+
+```sh
+.venv/bin/python -m unittest discover -v
+FRAMECUT_LOOPBACK=1 FRAMECUT_GUI=1 .venv/bin/python -m unittest discover -v
+```
+
+Run the second command in a logged-in Mac desktop session. The transfer test substitutes local metadata for YouTube, then serves synthetic video and silent audio over loopback to real yt-dlp and FFmpeg. It deliberately removes an audio file to test HTTP 404 handling. Tests require no public video or credentials. A passing suite does not establish live YouTube availability.
